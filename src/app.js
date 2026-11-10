@@ -15,6 +15,9 @@
 //   DELETE /api/admin/:coleccion/:slug
 //   PUT    /api/admin/:coleccion           { orden: [slug, …] }
 //   PUT    /api/admin/precios
+//   PUT    /api/admin/web/:hueco/imagen     imágenes sueltas: portada-tapices, portada-cuadritos, catalogo-portada, compartir
+//   PATCH  /api/admin/web/:hueco            { pos: '45% 58%' } (encuadre)
+//   DELETE /api/admin/web/:hueco/imagen     quitar (solo compartir)
 //   GET    /api/admin/estado               cambios sin publicar, Instagram, publicación
 //   POST   /api/admin/instagram/sincronizar
 //   POST   /api/admin/publicar             llama al deploy hook para reconstruir la web
@@ -23,7 +26,7 @@ import express from 'express';
 import multer from 'multer';
 import { BaseDatos } from './db.js';
 import { autenticar, crearToken, leerToken, limitadorLogin, guardarUsuario } from './auth.js';
-import { coleccion, ErrorDatos, slugLibre, limpiarPrecios, contenidoPublico } from './colecciones.js';
+import { coleccion, ErrorDatos, slugLibre, limpiarPrecios, contenidoPublico, hueco, limpiarEncuadre } from './colecciones.js';
 import { procesarImagen } from './imagenes.js';
 import { sincronizarInstagram, estadoInstagram } from './instagram.js';
 
@@ -169,6 +172,33 @@ export async function crearApp(config) {
       throw new ErrorDatos('Datos mal formados');
     }
   };
+
+  // ── Imágenes sueltas de la web (portada, catálogo, compartir) ──
+  admin.put('/web/:slug/imagen', subida.single('imagen'), async (req, res) => {
+    const h = hueco(req.params.slug);
+    if (!req.file) throw new ErrorDatos('Falta la imagen');
+    const jpg = await procesarImagen(req.file.buffer, h.imagen);
+    await db.transaccion((c) => db.guardarImagen(c, 'web', req.params.slug, jpg));
+    await marcarCambios();
+    res.json((await db.web())[req.params.slug]);
+  });
+
+  admin.patch('/web/:slug', async (req, res) => {
+    const h = hueco(req.params.slug);
+    if (!h.encuadre) throw new ErrorDatos('Esta imagen no se recorta: no tiene encuadre');
+    const pos = limpiarEncuadre(req.body?.pos);
+    await db.cambiarAjuste('web', { [req.params.slug]: { pos } });
+    await marcarCambios();
+    res.json((await db.web())[req.params.slug]);
+  });
+
+  admin.delete('/web/:slug/imagen', async (req, res) => {
+    const h = hueco(req.params.slug);
+    if (!h.opcional) throw new ErrorDatos('Esta imagen no se puede quitar, solo cambiar', 409);
+    await db.transaccion((c) => db.borrarImagen(c, 'web', req.params.slug));
+    await marcarCambios();
+    res.json((await db.web())[req.params.slug]);
+  });
 
   const noExiste = (col, slug) => new ErrorDatos(`No existe la ${col.nombre} ${slug}`, 404);
 

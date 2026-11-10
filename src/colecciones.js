@@ -94,6 +94,53 @@ export const colecciones = {
   },
 };
 
+/**
+ * Imágenes sueltas de la web (no son telas ni trabajos): huecos fijos que solo se cambian.
+ * `encuadre`: la web la recorta y se elige qué punto queda en el centro (CSS object-position).
+ * `opcional`: se puede quitar; sin ella, la web usa la suya automática.
+ * Las fotos de las estancias del simulador no están: van calibradas en píxeles (src/data/estancias.ts de la web).
+ */
+export const HUECOS = {
+  'portada-tapices': {
+    nombre: 'Foto de los tapices',
+    donde: 'Portada (bloque de los tapices Linum) y cabecera de la página de tapices.',
+    imagen: { ancho: 1600, alto: 1600, recortar: false },
+    encuadre: true,
+    pos: '45% 58%',
+  },
+  'portada-cuadritos': {
+    nombre: 'Foto de los cuadritos',
+    donde: 'Portada (bloque de los cuadritos).',
+    imagen: { ancho: 1600, alto: 1600, recortar: false },
+    encuadre: true,
+    pos: '50% 50%',
+  },
+  'catalogo-portada': {
+    nombre: 'Portada del catálogo',
+    donde: 'Sección del catálogo, junto al botón para descargarlo. Vertical, como la primera página del PDF.',
+    imagen: { ancho: 1200, alto: 1600, recortar: false },
+  },
+  compartir: {
+    nombre: 'Imagen para compartir',
+    donde: 'La que sale al enviar la web por WhatsApp, Instagram o Facebook (1200 × 630). Sin ella, se hace sola con tres fotos de trabajos.',
+    imagen: { ancho: 1200, alto: 630, recortar: true },
+    opcional: true,
+  },
+};
+
+export function hueco(slug) {
+  const h = HUECOS[slug];
+  if (!h) throw new ErrorDatos(`No existe la imagen ${slug}`, 404);
+  return h;
+}
+
+/** «45% 58%»: el punto de la foto que queda en el centro al recortarla. */
+export function limpiarEncuadre(pos) {
+  const m = /^(\d{1,3}(?:\.\d+)?)% (\d{1,3}(?:\.\d+)?)%$/.exec(String(pos ?? '').trim());
+  if (!m || Number(m[1]) > 100 || Number(m[2]) > 100) throw new ErrorDatos('Encuadre no válido: debe ser «x% y%»');
+  return `${Math.round(Number(m[1]))}% ${Math.round(Number(m[2]))}%`;
+}
+
 export function coleccion(id) {
   const c = colecciones[id];
   if (!c) throw new ErrorDatos(`No existe la colección ${id}`, 404);
@@ -148,10 +195,12 @@ export function contenidoPublico(c) {
     trabajos: visibles(c.trabajos).map(({ instagram, ...t }) => t),
     cuadrito: { telas: visibles(c.cuadrito.telas), disenos: visibles(c.cuadrito.disenos) },
     precios: c.precios,
+    web: c.web,
   };
 }
 
 /** «cuadritos/telas» → «cuadrito-telas» */
 export function coleccionPorCarpeta(carpeta) {
+  if (carpeta === 'web') return 'web';
   return Object.keys(colecciones).find((id) => colecciones[id].carpeta === carpeta) ?? null;
 }
