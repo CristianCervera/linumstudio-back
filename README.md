@@ -40,7 +40,7 @@ Todo vive en PostgreSQL (`DATABASE_URL`); las tablas se crean solas al arrancar 
 | `imagenes` | Las imágenes, ya en JPG y a tamaño web (unos 7 MB en total al empezar) |
 | `instagram_descartadas` | Fotos de Instagram borradas en el panel, para no volver a traerlas |
 
-Las imágenes van en la base de datos para que el servidor no necesite disco persistente (en Render, el disco de un servicio se borra en cada despliegue). La primera vez, con la base de datos vacía, se carga el contenido y las imágenes de `semilla/`, que son los de la web cuando se creó el back. Para hacer copia de seguridad basta con la de la base de datos (Render la hace a diario en los planes de pago).
+Las imágenes van en la base de datos para que el servidor no necesite disco persistente (en Render, el disco de un servicio gratuito se borra en cada despliegue). La primera vez, con la base de datos vacía, se carga el contenido y las imágenes de `semilla/`, que son los de la web cuando se creó el back. Para hacer copia de seguridad basta con la de la base de datos (Neon guarda un historial para restaurarla).
 
 ## Puesta en marcha en local
 
@@ -53,13 +53,16 @@ npm start                 # http://localhost:3001
 TEST_DATABASE_URL=postgres://…/linum_test npm test   # ¡borra esa base de datos entera!
 ```
 
-## Despliegue en Render
+## Despliegue gratuito: Neon + Render
 
-`render.yaml` es un Blueprint que crea las tres piezas: la base de datos (`linumstudio-db`), la API (`linumstudio-back`) y la web estática (`linumstudio`, desde su repositorio).
+- **Base de datos en [Neon](https://neon.tech)** (plan gratuito, no caduca). En el proyecto de Neon, *Connect* da la cadena de conexión (`postgresql://…neon.tech/neondb?sslmode=require…`). Se usa tal cual en `DATABASE_URL`: ya lleva el SSL.
+- **API y web en Render**, con el Blueprint `render.yaml`, las dos en plan gratuito. La API se duerme tras 15 minutos sin uso y tarda cerca de un minuto en despertar; el build de la web reintenta mientras tanto.
 
-1. En Render: **New → Blueprint**, elige este repositorio y conecta también el de la web cuando lo pida.
-2. Rellena las variables que pide: `ADMIN_USER` y `ADMIN_PASSWORD` (primer usuario del panel), `INSTAGRAM_TOKEN` (puede quedar vacía al principio) y `DEPLOY_HOOK_URL` (vacía de momento).
-3. Cuando esté todo creado, copia el *Deploy Hook* de la web (linumstudio → Settings → Deploy Hook) en `DEPLOY_HOOK_URL` de `linumstudio-back`.
+Pasos:
+
+1. En Render: **New → Blueprint**, elige este repositorio y dale acceso también al de la web cuando lo pida.
+2. Rellena las variables que pide: `DATABASE_URL` (la de Neon), `ADMIN_USER` y `ADMIN_PASSWORD` (primer usuario del panel), `INSTAGRAM_TOKEN` (puede quedar vacía) y `DEPLOY_HOOK_URL` (vacía de momento). Al arrancar, la API crea las tablas en Neon y carga el contenido de la web.
+3. Copia el *Deploy Hook* de la web (linumstudio → Settings → Deploy Hook) en `DEPLOY_HOOK_URL` de `linumstudio-back`.
 4. Comprueba que la dirección de la API es `https://linumstudio-back.onrender.com`; si Render le ha dado otra, cámbiala en `LINUM_API_URL` y `PUBLIC_LINUM_API_URL` de la web y vuelve a desplegarla.
 5. Para usar el dominio, añade `linumestudio.es` y `www.linumestudio.es` en linumstudio → Settings → Custom Domains y apunta el DNS donde indique Render.
 
@@ -78,7 +81,7 @@ Las contraseñas se guardan con scrypt en la tabla `usuarios`. Las sesiones dura
 | Variable | Para qué |
 | --- | --- |
 | `PORT` | Puerto (3001; Render pone el suyo) |
-| `DATABASE_URL` | PostgreSQL. `DATABASE_SSL=true` si conectas con la URL externa de Render |
+| `DATABASE_URL` | PostgreSQL (la cadena de Neon, tal cual) |
 | `CORS_ORIGINS` | Orígenes desde los que se abre el panel, separados por comas |
 | `SESSION_SECRET`, `SESSION_HOURS` | Firma y duración de las sesiones |
 | `ADMIN_USER`, `ADMIN_PASSWORD` | Primer usuario |

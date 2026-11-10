@@ -9,9 +9,9 @@ const lista = (s) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 export const config = {
   puerto: Number(env.PORT ?? 3001),
-  /** Base de datos PostgreSQL (en Render, la Internal Database URL). */
+  /** Base de datos PostgreSQL (en producción, la cadena de conexión de Neon). */
   databaseUrl: env.DATABASE_URL ?? 'postgres://linum:linum@localhost:5432/linum',
-  /** SSL hacia la base de datos: hace falta con la URL externa de Render; con la interna, no. */
+  /** SSL sin verificar el certificado, para servidores que no lo indiquen en la URL (la de Neon ya lleva sslmode). */
   ssl: env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
   /** Contenido e imágenes iniciales: los de la web cuando se creó el back. */
   semilla: path.join(raiz, 'semilla'),
