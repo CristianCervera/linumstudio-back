@@ -31,12 +31,19 @@ export async function crearApp(config) {
   const db = new BaseDatos(config.databaseUrl, { ssl: config.ssl });
   if (await db.iniciar(config.semilla)) console.log('Base de datos vacía: cargado el contenido inicial de la web.');
 
-  // Primer usuario desde ADMIN_USER y ADMIN_PASSWORD, si aún no hay ninguno
-  const hayUsuarios = await db.hayUsuarios();
-  if (!hayUsuarios && config.admin.usuario && config.admin.password) {
-    await guardarUsuario(db, config.admin.usuario, config.admin.password);
-    console.log(`Usuario del panel creado: ${config.admin.usuario}`);
-  } else if (!hayUsuarios) {
+  // ADMIN_USER y ADMIN_PASSWORD se aplican en cada arranque: crean ese usuario o le ponen esa contraseña.
+  // Así, cambiándolas en Render (y reiniciando) siempre se puede recuperar el acceso al panel.
+  if (config.admin.usuario && config.admin.password) {
+    try {
+      const r = await guardarUsuario(db, config.admin.usuario, config.admin.password);
+      console.log(`Usuario del panel ${r} desde ADMIN_USER: ${config.admin.usuario}`);
+    } catch (e) {
+      console.error(`ADMIN_USER / ADMIN_PASSWORD no válidos: ${e.message}`);
+    }
+  } else if (config.admin.usuario || config.admin.password) {
+    console.warn('Para crear el usuario del panel hacen falta las dos variables, ADMIN_USER y ADMIN_PASSWORD.');
+  }
+  if (!(await db.hayUsuarios())) {
     console.warn('No hay usuarios del panel: crea uno con `npm run usuario -- <nombre>` o con ADMIN_USER y ADMIN_PASSWORD.');
   }
 
@@ -88,7 +95,7 @@ export async function crearApp(config) {
   app.post('/api/login', async (req, res) => {
     const ip = req.ip ?? 'desconocida';
     if (login.bloqueado(ip)) return res.status(429).json({ error: 'Demasiados intentos. Espera unos minutos.' });
-    const usuario = await autenticar(db, String(req.body?.usuario ?? ''), String(req.body?.password ?? ''));
+    const usuario = await autenticar(db, String(req.body?.usuario ?? '').trim(), String(req.body?.password ?? ''));
     if (!usuario) {
       login.fallo(ip);
       return res.status(401).json({ error: 'Usuario o contraseña incorrectos' });

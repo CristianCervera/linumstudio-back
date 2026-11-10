@@ -22,8 +22,8 @@ export const config = {
   secretoGenerado: !env.SESSION_SECRET,
   /** Horas que dura una sesión del panel. */
   horasSesion: Number(env.SESSION_HOURS ?? 12),
-  /** Usuario inicial: se crea al arrancar si no hay ninguno. */
-  admin: { usuario: env.ADMIN_USER ?? '', password: env.ADMIN_PASSWORD ?? '' },
+  /** Usuario del panel: al arrancar se crea o se le pone esta contraseña. */
+  admin: { usuario: (env.ADMIN_USER ?? '').trim(), password: env.ADMIN_PASSWORD ?? '' },
   instagram: {
     /** Token de larga duración de la API de Instagram (Instagram API with Instagram Login). */
     token: env.INSTAGRAM_TOKEN ?? '',
