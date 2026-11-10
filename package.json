@@ -1,0 +1,22 @@
+{
+  "name": "linumstudio-back",
+  "version": "0.1.0",
+  "private": true,
+  "description": "API y panel de contenido de Linum Estudio: telas, trabajos, cuadritos, precios y sincronización con Instagram",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "main": "src/servidor.js",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/servidor.js",
+    "dev": "node --env-file-if-exists=.env --watch src/servidor.js",
+    "usuario": "node --env-file-if-exists=.env scripts/usuario.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "sharp": "^0.35.5"
+  }
+}

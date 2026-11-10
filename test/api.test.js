@@ -1,0 +1,190 @@
+// Pruebas de la API con una carpeta de datos temporal y un Instagram y un deploy hook falsos.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, access } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import sharp from 'sharp';
+import { crearApp } from '../src/app.js';
+
+let base, dir, servidor, falso, token, publicaciones = 0;
+const raiz = path.resolve(import.meta.dirname, '..');
+const png = await sharp({ create: { width: 300, height: 200, channels: 3, background: '#c39a6b' } }).png().toBuffer();
+const jpg = await sharp({ create: { width: 640, height: 800, channels: 3, background: '#2b2622' } }).jpeg().toBuffer();
+
+before(async () => {
+  // Instagram y deploy hook falsos
+  falso = createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    if (url.pathname === '/me/media') {
+      const media = (id) => `http://localhost:${falso.address().port}/img/${id}.jpg`;
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({
+        data: [
+          { id: '1', media_type: 'IMAGE', media_url: media(1), caption: 'Tapiz Granada en un recibidor #linum', permalink: 'https://instagram.com/p/1', timestamp: '2026-11-01T10:00:00+0000' },
+          { id: '2', media_type: 'VIDEO', media_url: media(2), caption: 'Un vídeo' },
+          { id: '3', media_type: 'CAROUSEL_ALBUM', caption: 'Dos fotos', timestamp: '2026-10-20T10:00:00+0000', children: { data: [
+            { id: '31', media_type: 'IMAGE', media_url: media(31) }, { id: '32', media_type: 'IMAGE', media_url: media(32) },
+          ] } },
+        ],
+      }));
+    }
+    if (url.pathname === '/refresh_access_token') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ access_token: 'renovado', expires_in: 5184000 }));
+    }
+    if (url.pathname.startsWith('/img/')) return res.end(jpg);
+    if (url.pathname === '/hook' && req.method === 'POST') { publicaciones++; return res.end('{}'); }
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise((r) => falso.listen(0, r));
+  const puertoFalso = falso.address().port;
+
+  dir = await mkdtemp(path.join(tmpdir(), 'linum-'));
+  const { app } = await crearApp({
+    puerto: 0,
+    datos: dir,
+    semilla: path.join(raiz, 'semilla'),
+    origenes: ['http://localhost:4321'],
+    secreto: 'secreto-de-prueba',
+    horasSesion: 1,
+    admin: { usuario: 'estudio', password: 'contraseña-larga' },
+    instagram: { token: 'token', api: `http://localhost:${puertoFalso}`, limite: 100 },
+    deployHook: `http://localhost:${puertoFalso}/hook`,
+  });
+  servidor = app.listen(0);
+  await new Promise((r) => servidor.once('listening', r));
+  base = `http://localhost:${servidor.address().port}`;
+});
+
+after(async () => {
+  servidor?.close();
+  falso?.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+const api = async (ruta, { metodo = 'GET', json, form, sinToken } = {}) => {
+  const headers = {};
+  if (token && !sinToken) headers.Authorization = `Bearer ${token}`;
+  if (json) headers['Content-Type'] = 'application/json';
+  const r = await fetch(base + ruta, { method: metodo, headers, body: json ? JSON.stringify(json) : form });
+  return { estado: r.status, datos: await r.json().catch(() => null), r };
+};
+
+test('el contenido público sale de la semilla', async () => {
+  const { estado, datos, r } = await api('/api/contenido');
+  assert.equal(estado, 200);
+  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+  assert.ok(datos.telas.length > 10);
+  assert.ok(datos.trabajos.every((t) => !('instagram' in t)));
+  const img = await fetch(`${base}/media/telas/${datos.telas[0].slug}.jpg`);
+  assert.equal(img.status, 200);
+});
+
+test('el panel pide sesión y rechaza contraseñas malas', async () => {
+  assert.equal((await api('/api/admin/contenido')).estado, 401);
+  assert.equal((await api('/api/login', { metodo: 'POST', json: { usuario: 'estudio', password: 'mala' } })).estado, 401);
+  assert.equal((await api('/api/admin/sesion', { metodo: 'GET', sinToken: true })).estado, 401);
+  const { estado, datos } = await api('/api/login', { metodo: 'POST', json: { usuario: 'estudio', password: 'contraseña-larga' } });
+  assert.equal(estado, 200);
+  token = datos.token;
+  assert.equal((await api('/api/admin/sesion')).datos.usuario, 'estudio');
+  token = token.slice(0, -2) + 'xx';
+  assert.equal((await api('/api/admin/sesion')).estado, 401);
+  token = datos.token;
+});
+
+test('CORS: el panel solo desde orígenes permitidos', async () => {
+  const ok = await fetch(`${base}/api/login`, { method: 'OPTIONS', headers: { Origin: 'http://localhost:4321' } });
+  assert.equal(ok.headers.get('access-control-allow-origin'), 'http://localhost:4321');
+  const no = await fetch(`${base}/api/login`, { method: 'OPTIONS', headers: { Origin: 'https://otro.com' } });
+  assert.equal(no.headers.get('access-control-allow-origin'), null);
+});
+
+test('crear, editar, ordenar y borrar una tela', async () => {
+  const form = new FormData();
+  form.append('imagen', new Blob([png], { type: 'image/png' }), 'tela.png');
+  form.append('datos', JSON.stringify({ nombre: 'Lisboa Azul', familia: 'floral', nueva: true }));
+  const creada = await api('/api/admin/telas', { metodo: 'POST', form });
+  assert.equal(creada.estado, 201, JSON.stringify(creada.datos));
+  assert.equal(creada.datos.slug, 'lisboa-azul');
+  const meta = await sharp(path.join(dir, 'media/telas/lisboa-azul.jpg')).metadata();
+  assert.deepEqual([meta.format, meta.width, meta.height], ['jpeg', 1200, 1200]);
+
+  const editada = await api('/api/admin/telas/lisboa-azul', { metodo: 'PATCH', json: { nombre: 'Lisboa', visible: false } });
+  assert.equal(editada.datos.nombre, 'Lisboa');
+  assert.equal(editada.datos.familia, 'floral');
+  assert.ok(!(await api('/api/contenido')).datos.telas.some((t) => t.slug === 'lisboa-azul'));
+
+  assert.equal((await api('/api/admin/telas/lisboa-azul', { metodo: 'PATCH', json: { familia: 'otra' } })).estado, 400);
+
+  const todas = (await api('/api/admin/contenido')).datos.telas.map((t) => t.slug);
+  await api('/api/admin/telas', { metodo: 'PUT', json: { orden: ['lisboa-azul', ...todas.filter((s) => s !== 'lisboa-azul')] } });
+  assert.equal((await api('/api/admin/contenido')).datos.telas[0].slug, 'lisboa-azul');
+
+  assert.equal((await api('/api/admin/telas/lisboa-azul', { metodo: 'DELETE' })).estado, 200);
+  await assert.rejects(access(path.join(dir, 'media/telas/lisboa-azul.jpg')));
+  assert.equal((await api('/api/admin/telas/lisboa-azul', { metodo: 'DELETE' })).estado, 404);
+});
+
+test('un archivo que no es imagen se rechaza', async () => {
+  const form = new FormData();
+  form.append('imagen', new Blob(['hola'], { type: 'image/png' }), 'x.png');
+  form.append('datos', JSON.stringify({ nombres: { es: 'Rosa' } }));
+  const r = await api('/api/admin/disenos', { metodo: 'POST', form });
+  assert.equal(r.estado, 400);
+});
+
+test('precios', async () => {
+  const precios = (await api('/api/admin/contenido')).datos.precios;
+  const r = await api('/api/admin/precios', { metodo: 'PUT', json: { ...precios, enmarcado: 35 } });
+  assert.equal(r.datos.enmarcado, 35);
+  assert.equal((await api('/api/admin/precios', { metodo: 'PUT', json: { ...precios, diptico: 3 } })).estado, 400);
+});
+
+test('sincronizar con Instagram trae solo las fotos nuevas, ocultas y sin producto', async () => {
+  const r = await api('/api/admin/instagram/sincronizar', { metodo: 'POST' });
+  assert.equal(r.estado, 200, JSON.stringify(r.datos));
+  assert.deepEqual(r.datos.nuevas.map((t) => t.instagram.id), ['1', '31', '32']);
+  const primera = r.datos.nuevas[0];
+  assert.equal(primera.slug, 'ig-2026-11-01-tapiz-granada-en-un-recibidor');
+  assert.equal(primera.visible, false);
+  assert.equal(primera.producto, null);
+
+  // La segunda vez no hay nada nuevo
+  assert.equal((await api('/api/admin/instagram/sincronizar', { metodo: 'POST' })).datos.nuevas.length, 0);
+
+  // Mostrarla en la galería exige descripción
+  assert.equal((await api(`/api/admin/trabajos/${primera.slug}`, { metodo: 'PATCH', json: { producto: 'tapiz', visible: true } })).estado, 400);
+  const ok = await api(`/api/admin/trabajos/${primera.slug}`, {
+    metodo: 'PATCH',
+    json: { producto: 'tapiz', visible: true, textos: { es: { alt: 'Tapiz de ikat en un recibidor', pie: 'Granada en un recibidor' } } },
+  });
+  assert.equal(ok.estado, 200);
+  assert.equal(ok.datos.instagram.id, '1');
+  assert.equal(ok.datos.textos.en.alt, '');
+
+  // Una borrada no vuelve
+  await api('/api/admin/trabajos/' + r.datos.nuevas[1].slug, { metodo: 'DELETE' });
+  assert.equal((await api('/api/admin/instagram/sincronizar', { metodo: 'POST' })).datos.nuevas.length, 0);
+
+  const estado = (await api('/api/admin/estado')).datos;
+  assert.equal(estado.instagram.configurado, true);
+  assert.ok(estado.instagram.caduca);
+});
+
+test('publicar llama al deploy hook', async () => {
+  assert.equal((await api('/api/admin/estado')).datos.cambiosSinPublicar, true);
+  const r = await api('/api/admin/publicar', { metodo: 'POST' });
+  assert.equal(r.estado, 200);
+  assert.equal(publicaciones, 1);
+  assert.equal((await api('/api/admin/estado')).datos.cambiosSinPublicar, false);
+});
+
+test('cambiar la contraseña', async () => {
+  assert.equal((await api('/api/admin/password', { metodo: 'POST', json: { actual: 'mala', nueva: 'otra-contraseña' } })).estado, 403);
+  assert.equal((await api('/api/admin/password', { metodo: 'POST', json: { actual: 'contraseña-larga', nueva: 'otra-contraseña' } })).estado, 200);
+  assert.equal((await api('/api/login', { metodo: 'POST', json: { usuario: 'estudio', password: 'otra-contraseña' } })).estado, 200);
+});
