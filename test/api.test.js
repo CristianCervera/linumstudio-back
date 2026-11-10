@@ -1,14 +1,16 @@
-// Pruebas de la API con una carpeta de datos temporal y un Instagram y un deploy hook falsos.
+// Pruebas de la API contra una base de datos PostgreSQL de pruebas (TEST_DATABASE_URL, se borra entera)
+// y con un Instagram y un deploy hook falsos.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, access } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import pg from 'pg';
 import path from 'node:path';
 import sharp from 'sharp';
 import { crearApp } from '../src/app.js';
 
-let base, dir, servidor, falso, token, publicaciones = 0;
+let base, servidor, falso, token, db, publicaciones = 0;
+// Base de datos de pruebas: se vacía entera al empezar
+const URL_PRUEBAS = process.env.TEST_DATABASE_URL ?? 'postgres://linum:linum@localhost:5432/linum_test';
 const raiz = path.resolve(import.meta.dirname, '..');
 const png = await sharp({ create: { width: 300, height: 200, channels: 3, background: '#c39a6b' } }).png().toBuffer();
 const jpg = await sharp({ create: { width: 640, height: 800, channels: 3, background: '#2b2622' } }).jpeg().toBuffer();
@@ -42,10 +44,14 @@ before(async () => {
   await new Promise((r) => falso.listen(0, r));
   const puertoFalso = falso.address().port;
 
-  dir = await mkdtemp(path.join(tmpdir(), 'linum-'));
-  const { app } = await crearApp({
+  const limpiar = new pg.Client({ connectionString: URL_PRUEBAS });
+  await limpiar.connect();
+  await limpiar.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await limpiar.end();
+  let app;
+  ({ app, db } = await crearApp({
     puerto: 0,
-    datos: dir,
+    databaseUrl: URL_PRUEBAS,
     semilla: path.join(raiz, 'semilla'),
     origenes: ['http://localhost:4321'],
     secreto: 'secreto-de-prueba',
@@ -53,7 +59,7 @@ before(async () => {
     admin: { usuario: 'estudio', password: 'contraseña-larga' },
     instagram: { token: 'token', api: `http://localhost:${puertoFalso}`, limite: 100 },
     deployHook: `http://localhost:${puertoFalso}/hook`,
-  });
+  }));
   servidor = app.listen(0);
   await new Promise((r) => servidor.once('listening', r));
   base = `http://localhost:${servidor.address().port}`;
@@ -62,7 +68,7 @@ before(async () => {
 after(async () => {
   servidor?.close();
   falso?.close();
-  await rm(dir, { recursive: true, force: true });
+  await db?.cerrar();
 });
 
 const api = async (ruta, { metodo = 'GET', json, form, sinToken } = {}) => {
@@ -79,8 +85,12 @@ test('el contenido público sale de la semilla', async () => {
   assert.equal(r.headers.get('access-control-allow-origin'), '*');
   assert.ok(datos.telas.length > 10);
   assert.ok(datos.trabajos.every((t) => !('instagram' in t)));
-  const img = await fetch(`${base}/media/telas/${datos.telas[0].slug}.jpg`);
+  assert.equal(datos.precios.tamanos.length, 8);
+  const img = await fetch(`${base}/media/cuadritos/disenos/${datos.cuadrito.disenos[0].slug}.jpg`);
   assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await fetch(`${base}/media/cuadritos/disenos/${datos.cuadrito.disenos[0].slug}.jpg`, { headers: { 'If-None-Match': img.headers.get('etag') } })).status, 304);
+  assert.equal((await fetch(`${base}/media/otra/cosa.jpg`)).status, 404);
 });
 
 test('el panel pide sesión y rechaza contraseñas malas', async () => {
@@ -110,7 +120,7 @@ test('crear, editar, ordenar y borrar una tela', async () => {
   const creada = await api('/api/admin/telas', { metodo: 'POST', form });
   assert.equal(creada.estado, 201, JSON.stringify(creada.datos));
   assert.equal(creada.datos.slug, 'lisboa-azul');
-  const meta = await sharp(path.join(dir, 'media/telas/lisboa-azul.jpg')).metadata();
+  const meta = await sharp(Buffer.from(await (await fetch(`${base}/media/telas/lisboa-azul.jpg`)).arrayBuffer())).metadata();
   assert.deepEqual([meta.format, meta.width, meta.height], ['jpeg', 1200, 1200]);
 
   const editada = await api('/api/admin/telas/lisboa-azul', { metodo: 'PATCH', json: { nombre: 'Lisboa', visible: false } });
@@ -125,7 +135,7 @@ test('crear, editar, ordenar y borrar una tela', async () => {
   assert.equal((await api('/api/admin/contenido')).datos.telas[0].slug, 'lisboa-azul');
 
   assert.equal((await api('/api/admin/telas/lisboa-azul', { metodo: 'DELETE' })).estado, 200);
-  await assert.rejects(access(path.join(dir, 'media/telas/lisboa-azul.jpg')));
+  assert.equal((await fetch(`${base}/media/telas/lisboa-azul.jpg`)).status, 404);
   assert.equal((await api('/api/admin/telas/lisboa-azul', { metodo: 'DELETE' })).estado, 404);
 });
 
@@ -187,4 +197,11 @@ test('cambiar la contraseña', async () => {
   assert.equal((await api('/api/admin/password', { metodo: 'POST', json: { actual: 'mala', nueva: 'otra-contraseña' } })).estado, 403);
   assert.equal((await api('/api/admin/password', { metodo: 'POST', json: { actual: 'contraseña-larga', nueva: 'otra-contraseña' } })).estado, 200);
   assert.equal((await api('/api/login', { metodo: 'POST', json: { usuario: 'estudio', password: 'otra-contraseña' } })).estado, 200);
+});
+
+test('orden y precios se guardan en la base de datos', async () => {
+  const { datos } = await api('/api/admin/contenido');
+  assert.equal(datos.precios.enmarcado, 35);
+  assert.equal((await api('/api/admin/disenos/no-existe', { metodo: 'PATCH', json: {} })).estado, 404);
+  assert.equal((await api('/api/admin/password', { metodo: 'POST', json: { actual: 'otra-contraseña', nueva: 'corta' } })).estado, 400);
 });

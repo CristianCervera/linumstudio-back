@@ -1,9 +1,9 @@
-// Crea un usuario del panel o cambia su contraseña.
+// Crea un usuario del panel o cambia su contraseña (en la base de datos de DATABASE_URL).
 //   npm run usuario -- <nombre>             pide la contraseña
 //   npm run usuario -- <nombre> <contraseña>
 import { createInterface } from 'node:readline/promises';
 import { config } from '../src/config.js';
-import { Almacen } from '../src/almacen.js';
+import { BaseDatos } from '../src/db.js';
 import { guardarUsuario } from '../src/auth.js';
 
 const [usuario, pasada] = process.argv.slice(2);
@@ -17,11 +17,13 @@ if (!password) {
   password = await rl.question(`Contraseña para ${usuario}: `);
   rl.close();
 }
-const almacen = new Almacen(config.datos, config.semilla);
-await almacen.iniciar();
+const db = new BaseDatos(config.databaseUrl, { ssl: config.ssl });
 try {
-  console.log(`Usuario ${usuario} ${await guardarUsuario(almacen, usuario, password)}.`);
+  await db.iniciar(config.semilla);
+  console.log(`Usuario ${usuario} ${await guardarUsuario(db, usuario, password)}.`);
 } catch (e) {
   console.error(e.message);
-  process.exit(1);
+  process.exitCode = 1;
+} finally {
+  await db.cerrar();
 }

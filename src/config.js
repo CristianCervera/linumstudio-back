@@ -9,8 +9,10 @@ const lista = (s) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 export const config = {
   puerto: Number(env.PORT ?? 3001),
-  /** Carpeta con contenido.json, usuarios.json, estado.json y las imágenes (media/). */
-  datos: path.resolve(raiz, env.DATA_DIR ?? 'data'),
+  /** Base de datos PostgreSQL (en producción, la cadena de conexión de Neon). */
+  databaseUrl: env.DATABASE_URL ?? 'postgres://linum:linum@localhost:5432/linum',
+  /** SSL sin verificar el certificado, para servidores que no lo indiquen en la URL (la de Neon ya lleva sslmode). */
+  ssl: env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
   /** Contenido e imágenes iniciales: los de la web cuando se creó el back. */
   semilla: path.join(raiz, 'semilla'),
   /** Orígenes que pueden llamar a la API desde el navegador (el panel /admin/ de la web). */
