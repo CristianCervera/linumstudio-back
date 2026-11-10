@@ -150,3 +150,8 @@ export function contenidoPublico(c) {
     precios: c.precios,
   };
 }
+
+/** «cuadritos/telas» → «cuadrito-telas» */
+export function coleccionPorCarpeta(carpeta) {
+  return Object.keys(colecciones).find((id) => colecciones[id].carpeta === carpeta) ?? null;
+}

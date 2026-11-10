@@ -1,0 +1,61 @@
+# Blueprint de Render: crea la base de datos, la API (este repositorio) y la web estática (linumstudio).
+# En Render: New → Blueprint → elige este repositorio. Pedirá las variables marcadas con `sync: false`.
+# Los planes son los mínimos razonables; se pueden cambiar luego en el panel de Render.
+
+databases:
+  - name: linumstudio-db
+    databaseName: linumstudio
+    user: linumstudio
+    # La gratuita caduca a los 30 días: para producción, basic-256mb o superior
+    plan: basic-256mb
+    region: frankfurt
+
+services:
+  # API y panel de contenido (Node.js)
+  - type: web
+    name: linumstudio-back
+    runtime: node
+    region: frankfurt
+    # Con «free», el servicio se duerme tras 15 minutos sin uso y tarda ~1 minuto en despertar
+    plan: starter
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/salud
+    envVars:
+      - key: NODE_VERSION
+        value: 22.23.4
+      - key: DATABASE_URL
+        fromDatabase:
+          name: linumstudio-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: CORS_ORIGINS
+        value: https://linumstudio.onrender.com,https://linumestudio.es,https://www.linumestudio.es,http://localhost:4321
+      # Primer usuario del panel (se crea al arrancar si no hay ninguno)
+      - key: ADMIN_USER
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: INSTAGRAM_TOKEN
+        sync: false
+      # Deploy hook de la web (linumstudio → Settings → Deploy Hook), para el botón «Publicar web»
+      - key: DEPLOY_HOOK_URL
+        sync: false
+
+  # La web (Astro, estática). Antes de construir descarga el contenido de la API.
+  - type: web
+    name: linumstudio
+    runtime: static
+    repo: https://github.com/cristiancervera/linumstudio
+    branch: main
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    envVars:
+      - key: NODE_VERSION
+        value: 22.23.4
+      # Dirección pública de la API: compruébala en Render cuando esté creada
+      - key: LINUM_API_URL
+        value: https://linumstudio-back.onrender.com
+      - key: PUBLIC_LINUM_API_URL
+        value: https://linumstudio-back.onrender.com

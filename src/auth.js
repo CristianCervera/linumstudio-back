@@ -1,6 +1,7 @@
-// Usuarios del panel (usuarios.json, contraseñas con scrypt) y sesiones firmadas con HMAC.
+// Usuarios del panel (tabla usuarios, contraseñas con scrypt) y sesiones firmadas con HMAC.
 import { scrypt, randomBytes, timingSafeEqual, createHmac } from 'node:crypto';
 import { promisify } from 'node:util';
+import { ErrorDatos } from './colecciones.js';
 
 const scryptAsync = promisify(scrypt);
 
@@ -18,25 +19,18 @@ export async function comprobarPassword(password, guardado) {
   return timingSafeEqual(esperado, calculado);
 }
 
-/** Valida usuario y contraseña. Evita revelar si el usuario existe (hace el mismo trabajo en ambos casos). */
-export async function autenticar(almacen, usuario, password) {
-  const { usuarios } = await almacen.leer('usuarios.json');
-  const u = usuarios.find((x) => x.usuario === usuario);
+/** Valida usuario y contraseña. Hace el mismo trabajo exista o no el usuario, para no revelarlo. */
+export async function autenticar(db, usuario, password) {
+  const u = await db.usuario(usuario);
   const ok = await comprobarPassword(password, u?.hash ?? 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A'.repeat(86) + '==');
   return ok && u ? u.usuario : null;
 }
 
-/** Guarda o cambia la contraseña de un usuario. */
-export async function guardarUsuario(almacen, usuario, password) {
-  if (!/^[\w.@-]{3,64}$/.test(usuario)) throw new Error('El usuario debe tener entre 3 y 64 letras, números, puntos, guiones o @');
-  if (String(password).length < 8) throw new Error('La contraseña debe tener al menos 8 caracteres');
-  const hash = await hashPassword(password);
-  return almacen.cambiar('usuarios.json', (datos) => {
-    const previo = datos.usuarios.find((x) => x.usuario === usuario);
-    if (previo) previo.hash = hash;
-    else datos.usuarios.push({ usuario, hash, creado: new Date().toISOString() });
-    return previo ? 'actualizado' : 'creado';
-  });
+/** Crea un usuario o cambia su contraseña. */
+export async function guardarUsuario(db, usuario, password) {
+  if (!/^[\w.@-]{3,64}$/.test(usuario)) throw new ErrorDatos('El usuario debe tener entre 3 y 64 letras, números, puntos, guiones o @');
+  if (String(password).length < 8) throw new ErrorDatos('La contraseña debe tener al menos 8 caracteres');
+  return db.guardarUsuario(usuario, await hashPassword(password));
 }
 
 const b64 = (s) => Buffer.from(s).toString('base64url');

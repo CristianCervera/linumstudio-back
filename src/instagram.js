@@ -1,11 +1,11 @@
 // Sincronización con Instagram mediante la API oficial (Instagram API with Instagram Login, graph.instagram.com).
 // Instagram no deja leer un perfil sin token, así que hace falta un token de larga duración de la cuenta
-// (INSTAGRAM_TOKEN). Dura 60 días y se renueva solo: el renovado se guarda en estado.json.
+// (INSTAGRAM_TOKEN). Dura 60 días y se renueva solo: el renovado se guarda en la base de datos (ajuste «instagram»).
 //
 // Cada foto nueva (también las de los carruseles) se descarga y se añade a los trabajos oculta y sin producto,
 // para revisarla en el panel: elegir dónde sale, escribir su pie y publicarla. Los vídeos se ignoran.
 import { ErrorDatos, colecciones, slugDe, slugLibre } from './colecciones.js';
-import { guardarImagen } from './imagenes.js';
+import { procesarImagen } from './imagenes.js';
 
 const CAMPOS = 'id,caption,media_type,media_url,permalink,timestamp,children{id,media_type,media_url}';
 const RENOVAR_CADA = 7 * 24 * 3600_000;
@@ -26,29 +26,24 @@ async function descargar(url) {
   return Buffer.from(await r.arrayBuffer());
 }
 
-/** Token en uso: el renovado (estado.json) o el de la configuración. */
-export async function tokenInstagram(almacen, config) {
-  const estado = await almacen.leer('estado.json');
-  return estado.instagram?.token || config.instagram.token;
+/** Token en uso: el renovado (base de datos) o el de la configuración. */
+export async function tokenInstagram(db, config) {
+  return (await db.ajuste('instagram', {})).token || config.instagram.token;
 }
 
 /** Renueva el token si hace más de una semana; si falla, se sigue con el actual. */
-async function renovarToken(almacen, config, token) {
-  const estado = await almacen.leer('estado.json');
-  const ultima = Date.parse(estado.instagram?.renovado ?? 0) || 0;
-  if (Date.now() - ultima < RENOVAR_CADA) return token;
+async function renovarToken(db, config, token) {
+  const ig = await db.ajuste('instagram', {});
+  if (Date.now() - (Date.parse(ig.renovado ?? 0) || 0) < RENOVAR_CADA) return token;
   try {
     const url = new URL('refresh_access_token', config.instagram.api + '/');
     url.search = new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: token }).toString();
     const r = await pedirJson(url);
     if (!r.access_token) return token;
-    await almacen.cambiar('estado.json', (e) => {
-      e.instagram = {
-        ...e.instagram,
-        token: r.access_token,
-        renovado: new Date().toISOString(),
-        caduca: r.expires_in ? new Date(Date.now() + r.expires_in * 1000).toISOString() : undefined,
-      };
+    await db.cambiarAjuste('instagram', {
+      token: r.access_token,
+      renovado: new Date().toISOString(),
+      ...(r.expires_in ? { caduca: new Date(Date.now() + r.expires_in * 1000).toISOString() } : {}),
     });
     return r.access_token;
   } catch (e) {
@@ -86,76 +81,66 @@ const baseSlug = (img) => {
   return ['ig', fecha, palabras].filter(Boolean).join('-').slice(0, 60);
 };
 
-export async function estadoInstagram(almacen, config) {
-  const estado = await almacen.leer('estado.json');
+export async function estadoInstagram(db, config) {
+  const ig = await db.ajuste('instagram', {});
   return {
-    configurado: Boolean(estado.instagram?.token || config.instagram.token),
-    ultimaSincronizacion: estado.instagram?.ultimaSincronizacion ?? null,
-    caduca: estado.instagram?.caduca ?? null,
+    configurado: Boolean(ig.token || config.instagram.token),
+    ultimaSincronizacion: ig.ultimaSincronizacion ?? null,
+    caduca: ig.caduca ?? null,
   };
 }
 
 /** Trae las imágenes de Instagram que aún no están en los trabajos. Devuelve las añadidas. */
-export async function sincronizarInstagram(almacen, config) {
-  let token = await tokenInstagram(almacen, config);
+export async function sincronizarInstagram(db, config) {
+  let token = await tokenInstagram(db, config);
   if (!token) {
     throw new ErrorDatos('Falta el token de Instagram (INSTAGRAM_TOKEN en el back). Mira el README para conseguirlo.', 409);
   }
-  token = await renovarToken(almacen, config, token);
+  token = await renovarToken(db, config, token);
 
   const posts = await publicaciones(config, token);
-  const contenido = await almacen.leer('contenido.json');
-  const estado = await almacen.leer('estado.json');
-  const conocidas = new Set([
-    ...contenido.trabajos.map((t) => t.instagram?.id).filter(Boolean),
-    ...(estado.instagram?.descartadas ?? []),
-  ]);
+  const conocidas = await db.idsInstagram();
   const nuevas = posts.flatMap(imagenesDe).filter((img) => !conocidas.has(img.id));
 
+  // Se descargan antes de abrir la transacción, para no tenerla abierta mientras tanto
   const col = colecciones.trabajos;
-  const anadidas = [];
+  const descargadas = [];
   const errores = [];
-  // Se descargan antes de tocar contenido.json; los slugs se reservan aquí para que no choquen entre sí
-  const ocupados = [...contenido.trabajos];
   for (const img of nuevas) {
-    const slug = slugLibre(ocupados, baseSlug(img));
     try {
-      await guardarImagen(await descargar(img.media_url), col.imagen, almacen.rutaImagen(col.carpeta, slug));
+      descargadas.push({ img, jpg: await procesarImagen(await descargar(img.media_url), col.imagen) });
     } catch (e) {
       errores.push(`${img.padre.permalink ?? img.id}: ${e.message}`);
-      continue;
     }
-    const trabajo = {
-      slug,
-      producto: null,
-      visible: false,
-      textos: Object.fromEntries(['es', 'en', 'de', 'fr'].map((l) => [l, { alt: '', pie: '' }])),
-      instagram: {
-        id: img.id,
-        permalink: img.padre.permalink ?? null,
-        caption: (img.padre.caption ?? '').slice(0, 2200),
-        fecha: img.padre.timestamp ?? null,
-      },
-    };
-    ocupados.push(trabajo);
-    anadidas.push(trabajo);
   }
 
-  await almacen.cambiar('contenido.json', (c) => {
-    // Las nuevas van primero (de más nueva a más antigua), sin duplicar si otra sincronización se ha adelantado
-    const ya = new Set(c.trabajos.map((t) => t.instagram?.id).filter(Boolean));
-    c.trabajos.unshift(...anadidas.filter((t) => !ya.has(t.instagram.id)));
-  });
-  await almacen.cambiar('estado.json', (e) => {
-    e.instagram = { ...e.instagram, ultimaSincronizacion: new Date().toISOString() };
-    if (anadidas.length) e.cambiosSinPublicar = true;
+  const anadidas = await db.transaccion(async (c) => {
+    const ocupados = await db.slugs('trabajos', c);
+    const ya = await db.idsInstagram();
+    const hechas = [];
+    // De la más antigua a la más nueva, cada una al principio: quedan de más nueva a más antigua
+    for (const { img, jpg } of [...descargadas].reverse()) {
+      if (ya.has(img.id)) continue;
+      const trabajo = {
+        slug: slugLibre(ocupados, baseSlug(img)),
+        producto: null,
+        visible: false,
+        textos: Object.fromEntries(['es', 'en', 'de', 'fr'].map((l) => [l, { alt: '', pie: '' }])),
+        instagram: {
+          id: img.id,
+          permalink: img.padre.permalink ?? null,
+          caption: (img.padre.caption ?? '').slice(0, 2200),
+          fecha: img.padre.timestamp ?? null,
+        },
+      };
+      await db.insertar(c, 'trabajos', trabajo, undefined, { primero: true });
+      await db.guardarImagen(c, 'trabajos', trabajo.slug, jpg);
+      ocupados.push(trabajo);
+      hechas.unshift(trabajo);
+    }
+    await db.cambiarAjuste('instagram', { ultimaSincronizacion: new Date().toISOString() }, c);
+    if (hechas.length) await db.cambiarAjuste('estado', { cambiosSinPublicar: true }, c);
+    return hechas;
   });
   return { revisadas: posts.length, nuevas: anadidas, errores };
-}
-
-/** Recuerda una foto de Instagram borrada para no volver a traerla. */
-export async function descartarInstagram(almacen, id) {
-  await almacen.cambiar('estado.json', (e) => {
-    e.instagram = { ...e.instagram, descartadas: [...new Set([...(e.instagram?.descartadas ?? []), id])] };
-  });
 }

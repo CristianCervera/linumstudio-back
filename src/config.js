@@ -9,8 +9,10 @@ const lista = (s) => (s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 export const config = {
   puerto: Number(env.PORT ?? 3001),
-  /** Carpeta con contenido.json, usuarios.json, estado.json y las imágenes (media/). */
-  datos: path.resolve(raiz, env.DATA_DIR ?? 'data'),
+  /** Base de datos PostgreSQL (en Render, la Internal Database URL). */
+  databaseUrl: env.DATABASE_URL ?? 'postgres://linum:linum@localhost:5432/linum',
+  /** SSL hacia la base de datos: hace falta con la URL externa de Render; con la interna, no. */
+  ssl: env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
   /** Contenido e imágenes iniciales: los de la web cuando se creó el back. */
   semilla: path.join(raiz, 'semilla'),
   /** Orígenes que pueden llamar a la API desde el navegador (el panel /admin/ de la web). */
