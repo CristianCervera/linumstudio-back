@@ -4,7 +4,7 @@
 import pg from 'pg';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { colecciones, coleccionPorCarpeta, IDIOMAS } from './colecciones.js';
+import { colecciones, coleccionPorCarpeta, IDIOMAS, HUECOS } from './colecciones.js';
 
 const ESQUEMA = `
 CREATE TABLE IF NOT EXISTS usuarios (
@@ -144,6 +144,7 @@ export class BaseDatos {
   /** Crea las tablas y, si la base de datos está vacía, carga el contenido y las imágenes de la semilla. */
   async iniciar(semilla) {
     await this.pool.query(ESQUEMA);
+    await this.iniciarWeb(semilla);
     const { rows } = await this.pool.query("SELECT 1 FROM ajustes WHERE clave = 'precios'");
     if (rows.length) return false;
     const contenido = JSON.parse(await fs.readFile(path.join(semilla, 'contenido.json'), 'utf8'));
@@ -161,6 +162,37 @@ export class BaseDatos {
     return true;
   }
 
+  /** Imágenes sueltas de la web: carga las de la semilla que falten (también en bases de datos ya creadas). */
+  async iniciarWeb(semilla) {
+    for (const slug of Object.keys(HUECOS)) {
+      const archivo = path.join(semilla, 'media', 'web', `${slug}.jpg`);
+      const datos = await fs.readFile(archivo).catch(() => null);
+      if (datos) {
+        await this.pool.query(
+          "INSERT INTO imagenes (coleccion, slug, datos) VALUES ('web', $1, $2) ON CONFLICT DO NOTHING",
+          [slug, datos]
+        );
+      }
+    }
+  }
+
+  /** Estado de cada imagen suelta: si hay imagen y, en las que se recortan, su encuadre. */
+  async web(c = this.pool) {
+    const ajustes = await this.ajuste('web', {}, c);
+    const { rows } = await c.query("SELECT slug FROM imagenes WHERE coleccion = 'web'");
+    const hay = new Set(rows.map((r) => r.slug));
+    return Object.fromEntries(
+      Object.entries(HUECOS).map(([slug, h]) => [
+        slug,
+        { imagen: hay.has(slug), ...(h.encuadre ? { pos: ajustes[slug]?.pos ?? h.pos } : {}) },
+      ])
+    );
+  }
+
+  async borrarImagen(c, coleccion, slug) {
+    await c.query('DELETE FROM imagenes WHERE coleccion = $1 AND slug = $2', [coleccion, slug]);
+  }
+
   // ── Contenido ──
 
   async lista(id, c = this.pool) {
@@ -170,10 +202,10 @@ export class BaseDatos {
   }
 
   async contenido() {
-    const [telas, trabajos, cTelas, disenos, precios] = await Promise.all([
-      this.lista('telas'), this.lista('trabajos'), this.lista('cuadrito-telas'), this.lista('disenos'), this.precios(),
+    const [telas, trabajos, cTelas, disenos, precios, web] = await Promise.all([
+      this.lista('telas'), this.lista('trabajos'), this.lista('cuadrito-telas'), this.lista('disenos'), this.precios(), this.web(),
     ]);
-    return { telas, trabajos, cuadrito: { telas: cTelas, disenos }, precios };
+    return { telas, trabajos, cuadrito: { telas: cTelas, disenos }, precios, web };
   }
 
   async buscar(id, slug, c = this.pool) {

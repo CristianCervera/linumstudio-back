@@ -5,6 +5,7 @@ API en Node.js para gestionar el contenido de la web de Linum Estudio ([linumstu
 - **Ejemplos**: las fotos de trabajos (galería de tapices, galería de cuadritos y mosaico de la portada), con su pie y su descripción en español, inglés, alemán y francés.
 - **Telas de tapiz**: nombre, familia (ikat o floral), nueva, destacada en la portada, orden.
 - **Telas de cuadrito** y **diseños** (los dibujos de las láminas), con sus nombres en los cuatro idiomas.
+- **Imágenes**: las fotos sueltas de la web (foto de tapices y de cuadritos de la portada, con su encuadre; portada del catálogo; imagen para compartir).
 - **Precios**: medidas y precios de los tapices, enmarcado, descuento del díptico e impresiones de cuadrito.
 - **Sincronizar con Instagram**: trae las fotos nuevas de la cuenta y las deja pendientes de revisar.
 - **Publicar web**: llama al deploy hook para que la web se reconstruya con el contenido nuevo.
@@ -37,7 +38,7 @@ Todo vive en PostgreSQL (`DATABASE_URL`); las tablas se crean solas al arrancar 
 | `cuadrito_telas`, `disenos` | Telas de fondo y diseños de cuadrito, con sus nombres en cuatro idiomas |
 | `tamanos` | Medidas y precios de los tapices |
 | `ajustes` | Resto de precios (enmarcado, díptico, impresiones) y estado: cambios sin publicar, última publicación, token y última sincronización de Instagram |
-| `imagenes` | Las imágenes, ya en JPG y a tamaño web (unos 7 MB en total al empezar) |
+| `imagenes` | Las imágenes (también las sueltas de la web, colección `web`), ya en JPG y a tamaño web (unos 7 MB en total al empezar) |
 | `instagram_descartadas` | Fotos de Instagram borradas en el panel, para no volver a traerlas |
 
 Las imágenes van en la base de datos para que el servidor no necesite disco persistente (en Render, el disco de un servicio gratuito se borra en cada despliegue). La primera vez, con la base de datos vacía, se carga el contenido y las imágenes de `semilla/`, que son los de la web cuando se creó el back. Para hacer copia de seguridad basta con la de la base de datos (Neon guarda un historial para restaurarla).
@@ -113,7 +114,7 @@ Pública (la usa el build de la web):
 | | |
 | --- | --- |
 | `GET /api/contenido` | Lo visible, con el formato de `src/data/contenido.json` de la web |
-| `GET /media/<carpeta>/<slug>.jpg` | Imágenes: `telas`, `trabajos`, `cuadritos/telas`, `cuadritos/disenos` |
+| `GET /media/<carpeta>/<slug>.jpg` | Imágenes: `telas`, `trabajos`, `cuadritos/telas`, `cuadritos/disenos`, `web` |
 | `GET /api/salud` | Comprobación de vida (también de la base de datos) |
 
 Panel, con `Authorization: Bearer <token>` (el token se obtiene en `POST /api/login` con `{ usuario, password }`):
@@ -127,6 +128,9 @@ Panel, con `Authorization: Bearer <token>` (el token se obtiene en `POST /api/lo
 | `DELETE /api/admin/:coleccion/:slug` | Borrar con su imagen |
 | `PUT /api/admin/:coleccion` | Ordenar: `{ orden: [slug, …] }` |
 | `PUT /api/admin/precios` | Precios |
+| `PUT /api/admin/web/:hueco/imagen` | Cambiar una imagen suelta: `portada-tapices`, `portada-cuadritos`, `catalogo-portada`, `compartir` |
+| `PATCH /api/admin/web/:hueco` | Encuadre: `{ pos: '45% 58%' }` (solo las dos fotos de la portada) |
+| `DELETE /api/admin/web/:hueco/imagen` | Quitar (solo `compartir`) |
 | `GET /api/admin/estado` | Cambios sin publicar, Instagram y publicación |
 | `POST /api/admin/instagram/sincronizar` | Traer fotos nuevas |
 | `POST /api/admin/publicar` | Llamar al deploy hook |

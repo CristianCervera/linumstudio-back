@@ -221,3 +221,28 @@ test('ADMIN_USER y ADMIN_PASSWORD se aplican en cada arranque', async () => {
   assert.equal((await api('/api/login', { metodo: 'POST', json: { usuario: ' estudio ', password: 'recuperada-2026' } })).estado, 200);
   assert.equal((await api('/api/login', { metodo: 'POST', json: { usuario: 'estudio', password: 'otra-contraseña' } })).estado, 401);
 });
+
+test('imágenes de la web: cambiar, encuadrar y quitar la de compartir', async () => {
+  const { datos } = await api('/api/contenido');
+  assert.deepEqual(datos.web['portada-tapices'], { imagen: true, pos: '45% 58%' });
+  assert.equal(datos.web.compartir.imagen, false);
+  assert.equal((await fetch(`${base}/media/web/catalogo-portada.jpg`)).status, 200);
+
+  const form = new FormData();
+  form.append('imagen', new Blob([png], { type: 'image/png' }), 'x.png');
+  const r = await api('/api/admin/web/compartir/imagen', { metodo: 'PUT', form });
+  assert.equal(r.estado, 200, JSON.stringify(r.datos));
+  assert.equal(r.datos.imagen, true);
+  const meta = await sharp(Buffer.from(await (await fetch(`${base}/media/web/compartir.jpg`)).arrayBuffer())).metadata();
+  assert.deepEqual([meta.width, meta.height], [1200, 630]);
+
+  assert.equal((await api('/api/admin/web/portada-tapices', { metodo: 'PATCH', json: { pos: '30.4% 70%' } })).datos.pos, '30% 70%');
+  assert.equal((await api('/api/admin/web/portada-tapices', { metodo: 'PATCH', json: { pos: '130% 70%' } })).estado, 400);
+  assert.equal((await api('/api/admin/web/catalogo-portada', { metodo: 'PATCH', json: { pos: '50% 50%' } })).estado, 400);
+  assert.equal((await api('/api/admin/web/portada-tapices/imagen', { metodo: 'DELETE' })).estado, 409);
+  assert.equal((await api('/api/admin/web/no-existe/imagen', { metodo: 'DELETE' })).estado, 404);
+
+  assert.equal((await api('/api/admin/web/compartir/imagen', { metodo: 'DELETE' })).datos.imagen, false);
+  assert.equal((await fetch(`${base}/media/web/compartir.jpg`)).status, 404);
+  assert.equal((await api('/api/contenido')).datos.web['portada-tapices'].pos, '30% 70%');
+});
