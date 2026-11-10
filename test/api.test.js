@@ -205,3 +205,19 @@ test('orden y precios se guardan en la base de datos', async () => {
   assert.equal((await api('/api/admin/disenos/no-existe', { metodo: 'PATCH', json: {} })).estado, 404);
   assert.equal((await api('/api/admin/password', { metodo: 'POST', json: { actual: 'otra-contraseña', nueva: 'corta' } })).estado, 400);
 });
+
+test('ADMIN_USER y ADMIN_PASSWORD se aplican en cada arranque', async () => {
+  const otra = await crearApp({
+    databaseUrl: URL_PRUEBAS,
+    semilla: path.join(raiz, 'semilla'),
+    origenes: [],
+    secreto: 'x',
+    horasSesion: 1,
+    admin: { usuario: 'estudio', password: 'recuperada-2026' },
+    instagram: { token: '', api: 'http://localhost:1', limite: 1 },
+    deployHook: '',
+  });
+  await otra.db.cerrar();
+  assert.equal((await api('/api/login', { metodo: 'POST', json: { usuario: ' estudio ', password: 'recuperada-2026' } })).estado, 200);
+  assert.equal((await api('/api/login', { metodo: 'POST', json: { usuario: 'estudio', password: 'otra-contraseña' } })).estado, 401);
+});

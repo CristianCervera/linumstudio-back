@@ -70,7 +70,7 @@ El panel queda en `https://linumstudio.onrender.com/admin/` (o en `/admin/` del 
 
 ### Usuarios del panel
 
-- Para el primero, define `ADMIN_USER` y `ADMIN_PASSWORD` en `.env`: se crea al arrancar si no hay ninguno. Luego puedes quitarlos.
+- `ADMIN_USER` y `ADMIN_PASSWORD` (en Render: linumstudio-back → Environment) se aplican en cada arranque: crean ese usuario o le ponen esa contraseña. Si olvidas la contraseña, cámbiala ahí y guarda (Render reinicia el back). Mientras estén puestas, una contraseña cambiada desde el panel vuelve a la de la variable al reiniciar.
 - O desde la consola: `npm run usuario -- estudio` (pide la contraseña). Sirve también para cambiar la contraseña de un usuario o añadir otros.
 - Desde el panel, cada usuario puede cambiar su contraseña (menú de la cuenta).
 
